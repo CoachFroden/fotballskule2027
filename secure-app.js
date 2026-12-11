@@ -832,8 +832,7 @@
       await db.runTransaction(async tx => {
         const doc = await tx.get(source);
         if (!doc.exists || doc.data().excludedFromRoster !== true || doc.data().permanentlyDeleted === true) throw Error('Deltakaren må vere avmeld først.');
-        // Keep only an import-blocking marker, not the registration data.
-        tx.set(source, {excludedFromRoster:true, permanentlyDeleted:true});
+        tx.delete(source);
         tx.delete(yearPath('participants').doc(id));
         tx.delete(yearPath('participantPrivate').doc(id));
         tx.delete(yearPath('arrivalRegistration').doc(id));
