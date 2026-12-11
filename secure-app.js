@@ -724,7 +724,7 @@
     try { await loadYear(state.yearId); } catch (error) { console.error('Oppdatering av deltakarlista:',error); }
     setIntro('Deltakarar', 'Sensitive opplysningar er skilde frå data instruktørane kan lese.', `Fotballskule ${state.yearId}`);
     setMenu([]);
-    content().innerHTML = `<div class="welcome-box participant-admin-page">${String(state.yearId) === '2027' && state.year?.status !== 'archived' ? '<div class="participant-admin-top-actions"><button type="button" class="participant-admin-add" onclick="showManualRegistration2027()">＋ Legg til deltakar</button><button type="button" class="participant-admin-restore-toggle" onclick="showDeletedParticipants2027()">↩ Vis sletta deltakarar</button></div>' : ''}<div class="toolbar"><input id="participantSearch" type="search" placeholder="Søk namn…" oninput="renderAdminParticipants()"><select id="participantGroup" onchange="renderAdminParticipants()"><option value="">Alle grupper</option>${[1,2,3,4,5,6,7,8].map(g => `<option value="${g}">Gruppe ${g}</option>`).join('')}</select></div><div id="adminParticipantList"></div></div>`;
+    content().innerHTML = `<div class="welcome-box participant-admin-page">${String(state.yearId) === '2027' && state.year?.status !== 'archived' ? '<div class="participant-admin-top-actions"><button type="button" class="participant-admin-add" onclick="showManualRegistration2027()">＋ Legg til deltakar</button><button type="button" class="participant-admin-restore-toggle" onclick="showDeletedParticipants2027()">↩ Vis avmelde deltakarar</button></div>' : ''}<div class="toolbar"><input id="participantSearch" type="search" placeholder="Søk namn…" oninput="renderAdminParticipants()"><select id="participantGroup" onchange="renderAdminParticipants()"><option value="">Alle grupper</option>${[1,2,3,4,5,6,7,8].map(g => `<option value="${g}">Gruppe ${g}</option>`).join('')}</select></div><div id="adminParticipantList"></div></div>`;
     renderAdminParticipants();
   };
 
@@ -746,7 +746,7 @@
           ${p.formsId ? `<div class="participant-admin-actions">
             <button type="button" class="participant-admin-edit" onclick="editFormsParticipant2027('${escapeHtml(p.formsId)}')">Rediger opplysningar</button>
             <label>Flytt til gruppe<select aria-label="Flytt ${escapeHtml(p.name)} til gruppe" onchange="changeFormsGroup2027('${escapeHtml(p.formsId)}', this.value)">${[1,2,3,4,5].map(g => `<option value="${g}" ${Number(p.group) === g ? 'selected' : ''}>${g}</option>`).join('')}</select></label>
-            <button type="button" class="participant-admin-delete" onclick="deleteFormsParticipant2027('${escapeHtml(p.formsId)}')">Slett deltakar</button>
+            <button type="button" class="participant-admin-delete" onclick="deleteFormsParticipant2027('${escapeHtml(p.formsId)}')">Meld av deltakar</button>
           </div>` : ''}
         </div>
       </details>`;
@@ -791,10 +791,11 @@
     list.innerHTML = '<p class="participant-restore-loading">Hentar sletta deltakarar…</p>';
     try {
       const snap = await db.collection('pameldingar2027').where('excludedFromRoster', '==', true).get();
-      const rows = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+      const rows = snap.docs.filter(doc => doc.data().permanentlyDeleted !== true).map(doc => ({ id: doc.id, ...doc.data() }))
         .sort((a,b) => String(a.namn || '').localeCompare(String(b.namn || ''), 'no'));
-      list.innerHTML = '<section class="participant-restore-list"><div class="participant-restore-heading"><div><h3>Sletta deltakarar</h3><p>Påmeldingane er bevarte og kan hentast tilbake.</p></div><button type="button" onclick="renderAdminParticipants()">Tilbake til lista</button></div>' +
-        (rows.length ? rows.map(p => '<div class="participant-restore-row"><span><strong>'+escapeHtml(p.namn || 'Utan namn')+'</strong><small>Gruppe '+escapeHtml(p.manuellGruppe || p.standardGruppe || '-')+'</small></span><button type="button" data-restore-id="'+escapeHtml(p.id)+'">↩ Gjenopprett</button></div>').join('') : '<p class="participant-restore-empty">Ingen sletta deltakarar.</p>') + '</section>';
+      list.innerHTML = '<section class="participant-restore-list"><div class="participant-restore-heading"><div><h3>Avmelde deltakarar</h3><p>Påmeldingane er bevarte og kan hentast tilbake.</p></div><button type="button" onclick="renderAdminParticipants()">Tilbake til lista</button></div>' +
+        (rows.length ? rows.map(p => '<div class="participant-restore-row"><span><strong>'+escapeHtml(p.namn || 'Utan namn')+'</strong><small>Gruppe '+escapeHtml(p.manuellGruppe || p.standardGruppe || '-')+'</small></span><button type="button" data-restore-id="'+escapeHtml(p.id)+'">↩ Gjenopprett</button><button type="button" class="participant-admin-delete" data-permanent-id="'+escapeHtml(p.id)+'">Slett permanent</button></div>').join('') : '<p class="participant-restore-empty">Ingen sletta deltakarar.</p>') + '</section>';
+      list.querySelectorAll('[data-permanent-id]').forEach(button => button.addEventListener('click', () => permanentlyDeleteFormsParticipant2027(button.dataset.permanentId, button)));
       list.querySelectorAll('[data-restore-id]').forEach(button => button.addEventListener('click', () => restoreFormsParticipant2027(button.dataset.restoreId, button)));
     } catch (error) {
       console.error('Hent sletta deltakarar:', error);
@@ -809,7 +810,7 @@
     try {
       const source = db.collection('pameldingar2027').doc(formsId);
       const doc = await source.get();
-      if (!doc.exists || doc.data().excludedFromRoster !== true) throw Error('Påmeldinga er ikkje lenger markert som sletta.');
+      if (!doc.exists || doc.data().excludedFromRoster !== true || doc.data().permanentlyDeleted === true) throw Error('Påmeldinga er ikkje lenger markert som sletta.');
       // Removing the exclusion allows loadYear to rebuild public and private roster documents.
       await source.update({ excludedFromRoster: false, restoredAt: serverTimestamp(), restoredBy: state.user.uid });
       await loadYear('2027');
@@ -821,12 +822,37 @@
     }
   };
 
+  window.permanentlyDeleteFormsParticipant2027 = async function (formsId, button) {
+    if (!isAdmin() || String(state.yearId) !== '2027') return;
+    if (!confirm('Slette deltakaren permanent? Personopplysningane i påmeldingsregisteret blir fjerna og deltakaren kan ikkje gjenopprettast. Originale skjemasvar må slettast separat.')) return;
+    if (button) button.disabled = true;
+    try {
+      const source = db.collection('pameldingar2027').doc(formsId);
+      const id = 'forms-' + formsId;
+      await db.runTransaction(async tx => {
+        const doc = await tx.get(source);
+        if (!doc.exists || doc.data().excludedFromRoster !== true || doc.data().permanentlyDeleted === true) throw Error('Deltakaren må vere avmeld først.');
+        // Keep only an import-blocking marker, not the registration data.
+        tx.set(source, {excludedFromRoster:true, permanentlyDeleted:true});
+        tx.delete(yearPath('participants').doc(id));
+        tx.delete(yearPath('participantPrivate').doc(id));
+        tx.delete(yearPath('arrivalRegistration').doc(id));
+      });
+      await loadYear('2027');
+      await showDeletedParticipants2027();
+    } catch (error) {
+      console.error(error);
+      alert('Kunne ikkje slette permanent: '+error.message);
+      if (button) button.disabled = false;
+    }
+  };
+
   window.deleteFormsParticipant2027 = async function (formsId) {
     if (!isAdmin() || String(state.yearId) !== '2027') return;
     const participant = state.participants.find(p => p.formsId === formsId);
     if (!participant) return;
     const name = participant.name || 'deltakaren';
-    if (!confirm('Slette '+name+' frå fotballskulen?\n\nPåmeldinga blir bevart i Firebase, men blir sperra frå ny import. Dette fjernar også deltakaren frå oppmøtelistene.')) return;
+    if (!confirm('Melde av '+name+' frå fotballskulen?\n\nPåmeldinga blir bevart i Firebase, men blir sperra frå ny import. Dette fjernar også deltakaren frå oppmøtelistene.')) return;
     const button = document.querySelector('.participant-admin-delete');
     try {
       if (button) button.disabled = true;
